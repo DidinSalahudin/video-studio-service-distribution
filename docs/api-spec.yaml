@@ -1,0 +1,562 @@
+openapi: 3.0.3
+info:
+  title: Video Studio - Social Media Distribution API
+  version: 1.0.0
+  description: >
+    API Microservice untuk orkestrasi multi-platform publishing dan penjadwalan
+    konten video pendek vertikal (YouTube Shorts, Instagram/Facebook Reels, TikTok).
+servers:
+  - url: http://localhost:8000/api/distribution
+    description: Gateway (Caddy Dev)
+  - url: http://localhost:8082
+    description: Direct service instance
+
+tags:
+  - name: System
+    description: Healthcheck dan dokumentasi
+  - name: OAuth
+    description: Autentikasi OAuth 2.0 untuk akun sosial media
+  - name: Social Accounts
+    description: Manajemen akun sosial media yang terhubung
+  - name: Publications
+    description: Pembuatan, penjadwalan, dan pelacakan status publikasi video
+
+paths:
+  /api/v1/health:
+    get:
+      tags: [System]
+      summary: Healthcheck service
+      responses:
+        '200':
+          description: Service sehat dan terhubung ke dependencies
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthResponse'
+
+  /api/v1/oauth/{platform}/auth-url:
+    get:
+      tags: [OAuth]
+      summary: Generate OAuth 2.0 authorization URL
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: platform
+          in: path
+          required: true
+          schema:
+            type: string
+            enum: [youtube, meta, tiktok]
+        - name: redirect_url
+          in: query
+          required: false
+          schema:
+            type: string
+          description: URL halaman dashboard frontend setelah proses OAuth selesai
+      responses:
+        '200':
+          description: URL konsen OAuth berhasil digenerate
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      auth_url:
+                        type: string
+                      state:
+                        type: string
+        '400':
+          $ref: '#/components/responses/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+
+  /api/v1/oauth/{platform}/callback:
+    get:
+      tags: [OAuth]
+      summary: OAuth 2.0 redirect callback handler
+      parameters:
+        - name: platform
+          in: path
+          required: true
+          schema:
+            type: string
+            enum: [youtube, meta, tiktok]
+        - name: code
+          in: query
+          required: true
+          schema:
+            type: string
+        - name: state
+          in: query
+          required: true
+          schema:
+            type: string
+      responses:
+        '302':
+          description: Redirect kembali ke web dashboard setelah token disimpan
+        '400':
+          $ref: '#/components/responses/ErrorResponse'
+
+  /api/v1/accounts:
+    get:
+      tags: [Social Accounts]
+      summary: Daftar akun sosial media yang terhubung ke workspace
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: platform
+          in: query
+          schema:
+            type: string
+            enum: [YOUTUBE, FACEBOOK, INSTAGRAM, TIKTOK]
+      responses:
+        '200':
+          description: Daftar akun sosial media
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/SocialAccount'
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+
+  /api/v1/accounts/{id}:
+    get:
+      tags: [Social Accounts]
+      summary: Detail akun sosial media
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/SocialAccount'
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+    delete:
+      tags: [Social Accounts]
+      summary: Putuskan koneksi akun sosial media (Disconnect)
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '204':
+          description: Akun berhasil diputuskan
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+
+  /api/v1/publications:
+    post:
+      tags: [Publications]
+      summary: Buat atau jadwalkan publikasi video klip
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreatePublicationRequest'
+      responses:
+        '202':
+          description: Publikasi diterima dan dijadwalkan / masuk antrean worker
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Publication'
+        '400':
+          $ref: '#/components/responses/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+    get:
+      tags: [Publications]
+      summary: Daftar riwayat dan jadwal publikasi video
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: clip_id
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [DRAFT, SCHEDULED, PROCESSING, COMPLETED, FAILED, PARTIALLY_FAILED]
+        - name: page
+          in: query
+          schema:
+            type: integer
+            default: 1
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 20
+      responses:
+        '200':
+          description: Daftar publikasi dengan pagination
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedPublications'
+
+  /api/v1/publications/{id}:
+    get:
+      tags: [Publications]
+      summary: Detail publikasi beserta seluruh status target dan log audit
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/PublicationDetail'
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+    delete:
+      tags: [Publications]
+      summary: Batalkan jadwal publikasi yang belum berjalan
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '204':
+          description: Jadwal publikasi dibatalkan
+        '400':
+          $ref: '#/components/responses/ErrorResponse'
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+
+  /api/v1/publications/{id}/retry:
+    post:
+      tags: [Publications]
+      summary: Coba ulang target publikasi yang gagal (Retry Failed Targets)
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '202':
+          description: Target yang gagal berhasil dikirim ulang ke antrean worker
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/PublicationDetail'
+        '400':
+          $ref: '#/components/responses/ErrorResponse'
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  responses:
+    ErrorResponse:
+      description: Respons error standar
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorPayload'
+
+  schemas:
+    ErrorPayload:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code:
+              type: string
+              example: VALIDATION_ERROR
+            message:
+              type: string
+              example: Target list cannot be empty
+
+    HealthResponse:
+      type: object
+      properties:
+        status:
+          type: string
+          example: healthy
+        timestamp:
+          type: string
+          format: date-time
+        dependencies:
+          type: object
+          properties:
+            database:
+              type: object
+              properties:
+                status:
+                  type: string
+                  example: up
+            redis:
+              type: object
+              properties:
+                status:
+                  type: string
+                  example: up
+
+    SocialAccount:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        workspace_id:
+          type: string
+          format: uuid
+        platform:
+          type: string
+          enum: [YOUTUBE, FACEBOOK, INSTAGRAM, TIKTOK]
+        platform_account_id:
+          type: string
+          example: UC1234567890abcdef
+        account_name:
+          type: string
+          example: Deddy Corbuzier Shorts
+        avatar_url:
+          type: string
+          format: uri
+        status:
+          type: string
+          enum: [CONNECTED, EXPIRED, REVOKED]
+        token_expires_at:
+          type: string
+          format: date-time
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    CreatePublicationTargetInput:
+      type: object
+      required: [social_account_id]
+      properties:
+        social_account_id:
+          type: string
+          format: uuid
+        platform_specific_config:
+          type: object
+          properties:
+            privacy:
+              type: string
+              enum: [public, unlisted, private]
+              default: public
+            category_id:
+              type: string
+              example: "22"
+            tags:
+              type: array
+              items:
+                type: string
+            made_for_kids:
+              type: boolean
+              default: false
+
+    CreatePublicationRequest:
+      type: object
+      required: [clip_id, title, targets]
+      properties:
+        clip_id:
+          type: string
+          format: uuid
+        title:
+          type: string
+          example: Rahasia Bisnis 2026 yang Jarang Diketahui #shorts
+        description:
+          type: string
+          example: Simak cuplikan podcast lengkap kami di link bio!
+        hashtags:
+          type: array
+          items:
+            type: string
+          example: [shorts, podcast, bisnis, viral]
+        scheduled_at:
+          type: string
+          format: date-time
+          description: Nullable. Jika diisi, video akan dipublish pada waktu ini.
+        targets:
+          type: array
+          items:
+            $ref: '#/components/schemas/CreatePublicationTargetInput'
+
+    PublicationTarget:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        publication_id:
+          type: string
+          format: uuid
+        social_account_id:
+          type: string
+          format: uuid
+        platform:
+          type: string
+          enum: [YOUTUBE, FACEBOOK, INSTAGRAM, TIKTOK]
+        status:
+          type: string
+          enum: [PENDING, UPLOADING, PROCESSING, PUBLISHED, FAILED]
+        platform_post_id:
+          type: string
+        platform_post_url:
+          type: string
+          format: uri
+        error_message:
+          type: string
+        retry_count:
+          type: integer
+        published_at:
+          type: string
+          format: date-time
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    PublicationLog:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        publication_target_id:
+          type: string
+          format: uuid
+        level:
+          type: string
+          enum: [INFO, WARN, ERROR]
+        message:
+          type: string
+        metadata:
+          type: object
+        created_at:
+          type: string
+          format: date-time
+
+    Publication:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        workspace_id:
+          type: string
+          format: uuid
+        clip_id:
+          type: string
+          format: uuid
+        title:
+          type: string
+        description:
+          type: string
+        hashtags:
+          type: array
+          items:
+            type: string
+        scheduled_at:
+          type: string
+          format: date-time
+        status:
+          type: string
+          enum: [DRAFT, SCHEDULED, PROCESSING, COMPLETED, FAILED, PARTIALLY_FAILED]
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    PublicationDetail:
+      allOf:
+        - $ref: '#/components/schemas/Publication'
+        - type: object
+          properties:
+            targets:
+              type: array
+              items:
+                $ref: '#/components/schemas/PublicationTarget'
+            logs:
+              type: array
+              items:
+                $ref: '#/components/schemas/PublicationLog'
+
+    PaginatedPublications:
+      type: object
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Publication'
+        page:
+          type: integer
+        limit:
+          type: integer
+        total:
+          type: integer

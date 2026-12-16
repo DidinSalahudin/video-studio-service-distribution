@@ -1,0 +1,23 @@
+# syntax=docker/dockerfile:1
+
+# ---- builder ----
+FROM golang:1.24-alpine AS builder
+WORKDIR /src
+
+COPY go.mod go.sum ./
+RUN go mod download
+
+COPY . .
+RUN CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o /out/api ./cmd/api
+
+# ---- runtime ----
+FROM alpine:3.21
+RUN apk add --no-cache ca-certificates wget && \
+    adduser -D -H -u 10001 apprunner
+WORKDIR /app
+COPY --from=builder /out/api /usr/local/bin/api
+COPY docs/api-spec.yaml docs/api-spec.yaml
+
+USER apprunner
+EXPOSE 8082
+ENTRYPOINT ["/usr/local/bin/api"]
